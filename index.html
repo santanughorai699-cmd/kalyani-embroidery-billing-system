@@ -579,7 +579,7 @@ function DisclaimerFooter({ theme }) {
       <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
         <span><strong>© 2026 Kalyani Embroidery</strong></span>
         <span>|</span>
-        <span>Developed by <strong>Santanu Ghorai</strong> (<a href="mailto:santanughorai699@gmail.com" className="text-violet-600 hover:underline">santanughorai699@gmail.com</a>)</span>
+        <span>Developed by <strong>Santanu Ghorai</strong> (<a href="mailto:santanughorai@in-ind.in" className="text-violet-600 hover:underline">santanughorai@in-ind.in</a>)</span>
         <span>|</span>
         <button type="button" onClick={() => setOpen(!open)} className="text-violet-600 hover:underline">
           {open ? 'Hide Disclaimer' : 'Disclaimer'}
@@ -1963,7 +1963,8 @@ function SettingsView({
 /* ---------------- Main Billing Dashboard (Refrens SaaS Layout) ---------------- */
 function BillingDashboard({ session, onLogout, onUpdateUser, onRefreshToken, onOpenTrack }) {
   const { token, user } = session;
-  const isAdmin = user.role === 'admin';
+  const isAdmin = user.role === 'admin' || user.role === 'owner';
+  const isOwner = user.role === 'owner';
 
   const [activeNav, setActiveNav] = useState('bills'); // 'bills' | 'team' | 'stats' | 'settings'
   const [billTab, setBillTab] = useState('all'); // 'all' | 'received' | 'in_progress' | 'completed' | 'due'
@@ -2025,8 +2026,6 @@ function BillingDashboard({ session, onLogout, onUpdateUser, onRefreshToken, onO
   const [paymentBill, setPaymentBill] = useState(null);
   const [payAmountInput, setPayAmountInput] = useState('');
   const [payMethodInput, setPayMethodInput] = useState('UPI');
-  const [payRefInput, setPayRefInput] = useState('');
-  const [payUpiOverride, setPayUpiOverride] = useState(() => localStorage.getItem('bbs_shop_upi_id') || '');
   const [recordingPayment, setRecordingPayment] = useState(false);
   const [paymentError, setPaymentError] = useState('');
   const [paymentDoneAlert, setPaymentDoneAlert] = useState(null);
@@ -2037,7 +2036,6 @@ function BillingDashboard({ session, onLogout, onUpdateUser, onRefreshToken, onO
   const [savingWorkTracking, setSavingWorkTracking] = useState(false);
   const [workEditMode, setWorkEditMode] = useState(false);
   const [workEditEmployee, setWorkEditEmployee] = useState('');
-  const [workCompleteEmployee, setWorkCompleteEmployee] = useState('');
   const [workStartEmployee, setWorkStartEmployee] = useState('');
 
   const [pendingWorkRequests, setPendingWorkRequests] = useState([]);
@@ -2109,7 +2107,6 @@ function BillingDashboard({ session, onLogout, onUpdateUser, onRefreshToken, onO
     if (!measurementBill) return;
     setWorkEditMode(false);
     setWorkEditEmployee(measurementBill.work_completed_by || '');
-    setWorkCompleteEmployee(measurementBill.assigned_to || '');
     setWorkStartEmployee(measurementBill.assigned_to || '');
     setWorkTrackingError('');
     setWorkTrackingNotice('');
@@ -2290,28 +2287,6 @@ function BillingDashboard({ session, onLogout, onUpdateUser, onRefreshToken, onO
     return `${origin}/track`;
   };
 
-  const getAmountQrUrl = (bill) => {
-    const origin = window.location.protocol === 'file:' ? 'http://localhost:8000' : window.location.origin;
-    if (!bill || !bill.billNo || !bill.tracking_code) return '';
-    const upiId = (payUpiOverride || localStorage.getItem('bbs_shop_upi_id') || '').trim();
-    const q = new URLSearchParams({ billNo: String(bill.billNo), code: String(bill.tracking_code) });
-    if (upiId) q.set('upi', upiId);
-    return `${origin}/api/public/qr?${q.toString()}`;
-  };
-
-  const buildWhatsAppPaymentSection = (bill) => {
-    const pendingNum = Math.max(0, Number(bill?.pending) || 0);
-    if (pendingNum <= 0) return '';
-    const trackUrl = getAutoTrackUrl(bill);
-    const qrUrl = getAmountQrUrl(bill);
-    const upiId = (payUpiOverride || localStorage.getItem('bbs_shop_upi_id') || '').trim();
-    const upiLine = upiId
-      ? `\n📲 Direct UPI Pay Link: upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent('Kalyani Embroidery')}&am=${encodeURIComponent(pendingNum.toFixed(2))}&tn=${encodeURIComponent(`Bill #${bill.billNo}`)}&cu=INR`
-      : '';
-    const qrLine = qrUrl ? `\n🧾 Exact ₹${pendingNum} QR Code: ${qrUrl}` : '';
-    return `\n💳 বাকি টাকা (₹${pendingNum}) পেমেন্ট করতে লিংকে যান: ${trackUrl}${qrLine}${upiLine}`;
-  };
-
   const buildReadyWhatsAppMessage = (bill) => {
     const deliveryDateText = bill.delivery_date ? `\n📅 Delivery Date: ${formatDateDDMMYY(bill.delivery_date)}` : '';
     const workerText = bill.work_completed_by_name ? `\n🧵 কাজ সম্পন্ন করেছেন: ${bill.work_completed_by_name}` : '';
@@ -2319,8 +2294,7 @@ function BillingDashboard({ session, onLogout, onUpdateUser, onRefreshToken, onO
       ? `\n🔑 Unique Code: ${bill.tracking_code}\n🔗 লাইভ স্ট্যাটাস দেখুন: ${getAutoTrackUrl(bill)}`
       : '';
     const pendingText = Number(bill.pending) > 0 ? `₹${bill.pending}` : '₹0 (Paid)';
-    const paymentText = buildWhatsAppPaymentSection(bill);
-    return `Hello ${bill.name},\n\nআপনার কাজ সম্পন্ন হয়েছে! (Order Ready) ✅\n📋 Bill No: ${bill.billNo}\n📦 Item: ${bill.item}${deliveryDateText}${workerText}\n💰 Total Amount: ₹${bill.amount}\n✅ Advance Payment: ₹${bill.down}\n⏳ Pending (Due): ${pendingText}${codeText}${paymentText}\n\nদোকান থেকে ডেলিভারি নিয়ে যাবেন। ধন্যবাদ — Kalyani Embroidery`;
+    return `Hello ${bill.name},\n\nআপনার কাজ সম্পন্ন হয়েছে! (Order Ready) ✅\n📋 Bill No: ${bill.billNo}\n📦 Item: ${bill.item}${deliveryDateText}${workerText}\n💰 Total Amount: ₹${bill.amount}\n✅ Advance Payment: ₹${bill.down}\n⏳ Pending (Due): ${pendingText}${codeText}\n\nদোকান থেকে ডেলিভারি নিয়ে যাবেন। ধন্যবাদ — Kalyani Embroidery`;
   };
 
   const sendReadyWhatsAppNow = async (bill) => {
@@ -2344,7 +2318,6 @@ function BillingDashboard({ session, onLogout, onUpdateUser, onRefreshToken, onO
     setPaymentBill(bill);
     setPayAmountInput(String(Math.max(0, Number(bill.pending) || 0)));
     setPayMethodInput('UPI');
-    setPayRefInput(bill.last_payment_method === 'UTR_PENDING' ? (bill.last_payment_ref || '') : '');
     setPaymentError('');
   };
 
@@ -2360,9 +2333,6 @@ function BillingDashboard({ session, onLogout, onUpdateUser, onRefreshToken, onO
     if (amt > maxDue + 0.001) {
       return setPaymentError(`Pending due (₹${maxDue})-er beshi amount dewa jabe na.`);
     }
-    if (payUpiOverride.trim()) {
-      localStorage.setItem('bbs_shop_upi_id', payUpiOverride.trim());
-    }
     setRecordingPayment(true);
     try {
       const updated = await request(`/api/bills/${paymentBill.id}/record-payment`, {
@@ -2370,7 +2340,7 @@ function BillingDashboard({ session, onLogout, onUpdateUser, onRefreshToken, onO
         body: {
           payAmount: amt,
           method: payMethodInput,
-          paymentRef: payRefInput.trim(),
+          paymentRef: '',
         },
       });
       setBills((prev) => prev.map((b) => (b.id === paymentBill.id ? { ...b, ...updated } : b)));
@@ -2398,8 +2368,7 @@ function BillingDashboard({ session, onLogout, onUpdateUser, onRefreshToken, onO
     const codeText = bill.tracking_code
       ? `\n🔑 Unique Code: ${bill.tracking_code}\n🔗 Order Status Link: ${getAutoTrackUrl(bill)}`
       : '';
-    const paymentText = buildWhatsAppPaymentSection(bill);
-    const msg = `Hello ${bill.name},\n\nYour Bill Details (Kalyani Embroidery):\n📋 Bill No: ${bill.billNo}\n📦 Item: ${bill.item}${deliveryDateText}\n💰 Total Amount: ₹${bill.amount}\n✅ Advance Payment: ₹${bill.down}\n⏳ Pending Amount: ₹${bill.pending}${codeText}${paymentText}\n\nThank you!`;
+    const msg = `Hello ${bill.name},\n\nYour Bill Details (Kalyani Embroidery):\n📋 Bill No: ${bill.billNo}\n📦 Item: ${bill.item}${deliveryDateText}\n💰 Total Amount: ₹${bill.amount}\n✅ Advance Payment: ₹${bill.down}\n⏳ Pending Amount: ₹${bill.pending}${codeText}\n\nThank you!`;
     requestConfirmation('Send WhatsApp message?', `Bill details & auto-track link for ${bill.name} will open in WhatsApp.`, () => {
       window.open(`https://wa.me/${bill.phone}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
     }, 'Open WhatsApp');
@@ -2427,22 +2396,29 @@ function BillingDashboard({ session, onLogout, onUpdateUser, onRefreshToken, onO
   };
 
   // Mark Complete -> Triggers WhatsApp Popup!
-  const markWorkComplete = (bill, workerId = '') => {
-    const worker = isAdmin ? employeeUsers.find((a) => a.user_id === workerId) : null;
-    if (isAdmin && !worker) {
-      setWorkTrackingError('Select the employee who completed this job.');
+  const markWorkComplete = (bill) => {
+    if (!bill.assigned_to) {
+      setWorkTrackingError('Assign this job before marking it complete.');
+      return;
+    }
+    const assignedWorker = employeeUsers.find((worker) => worker.user_id === bill.assigned_to);
+    if (isAdmin && !isOwner && assignedWorker?.role === 'owner') {
+      setWorkTrackingError('Only the owner can update a job assigned to the owner.');
+      return;
+    }
+    if (!isAdmin && bill.assigned_to !== user.user_id) {
+      setWorkTrackingError('Only the assigned employee can complete this job.');
       return;
     }
     requestConfirmation(
       'Mark this job as complete?',
-      `${bill.name} · Bill #${bill.billNo} will be marked completed by ${worker ? worker.name : 'you'}.`,
+      `${bill.name} · Bill #${bill.billNo} will be marked completed by ${bill.assigned_to_name || user.name}.`,
       async () => {
         setSavingWorkTracking(true);
         setWorkTrackingError('');
         try {
           const completion = await request(`/api/bills/${bill.id}/work-complete`, {
             method: 'POST',
-            ...(worker ? { body: { workerId: worker.user_id } } : {}),
           });
           const updatedBill = { ...bill, ...completion };
           setBills((prev) => prev.map((b) => b.id === bill.id ? { ...b, ...completion } : b));
@@ -2475,12 +2451,12 @@ function BillingDashboard({ session, onLogout, onUpdateUser, onRefreshToken, onO
             const res = await request(`/api/bills/${measurementBill.id}/work-complete`, { method: 'PUT', body: { workerId: target.user_id } });
             setBills((prev) => prev.map((b) => b.id === measurementBill.id ? { ...b, ...res } : b));
             setMeasurementBill((b) => b?.id === measurementBill.id ? { ...b, ...res } : b);
-            setWorkTrackingNotice('Employee assignment updated.');
+              setWorkTrackingNotice('Employee assignment updated.');
           } else {
             const res = await request(`/api/bills/${measurementBill.id}/work-change-request`, { method: 'POST', body: { workerId: target.user_id } });
             setBills((prev) => prev.map((b) => b.id === measurementBill.id ? { ...b, ...res } : b));
             setMeasurementBill((b) => b?.id === measurementBill.id ? { ...b, ...res } : b);
-            setWorkTrackingNotice(`Change request sent for ${target.name}.`);
+              setWorkTrackingNotice(target.role === 'owner' ? `Assigned to ${target.name}.` : `Approval request sent to ${target.name}.`);
           }
           setWorkEditMode(false);
           await loadWorkActivity();
@@ -2650,6 +2626,12 @@ function BillingDashboard({ session, onLogout, onUpdateUser, onRefreshToken, onO
 
   const unreadCount = workActivity.filter((a) => new Date(a.created_at).getTime() > new Date(workActivityLastSeen).getTime()).length;
   const activeWorkChangeRequest = pendingWorkRequests[0];
+  const measurementAssignee = employeeUsers.find((worker) => worker.user_id === measurementBill?.assigned_to);
+  const adminBlockedByOwnerAssignment = isAdmin && !isOwner && measurementAssignee?.role === 'owner';
+  const canCompleteMeasurementWork = Boolean(
+    measurementBill?.assigned_to &&
+    (isOwner || (!isAdmin && measurementBill.assigned_to === user.user_id) || (isAdmin && measurementAssignee?.role !== 'owner'))
+  );
   const isDark = theme === 'dark';
   const cardBg = isDark ? 'border-gray-800 bg-[#181d2c]' : 'border-gray-200 bg-white';
 
@@ -3001,10 +2983,10 @@ function BillingDashboard({ session, onLogout, onUpdateUser, onRefreshToken, onO
                             <td className="px-4 py-3">{bill.item || '—'}</td>
                             <td className="px-4 py-3">
                               <div className="font-semibold">₹{bill.amount}</div>
-                              <div className="text-[11px]">
+                              <div className="text-xs">
                                 {Number(bill.pending) > 0 ? (
                                   <>
-                                    <span className="text-emerald-600">Adv ₹{bill.down}</span>
+                                    <span className="font-semibold text-emerald-600">Adv ₹{bill.down}</span>
                                     {' · '}
                                     <span className="font-semibold text-rose-600">Due ₹{bill.pending}</span>
                                   </>
@@ -3041,7 +3023,7 @@ function BillingDashboard({ session, onLogout, onUpdateUser, onRefreshToken, onO
                                 {!bill.work_completed_by && (
                                   <button
                                     type="button"
-                                    onClick={() => isAdmin ? setMeasurementBill(bill) : markWorkComplete(bill)}
+                                    onClick={() => setMeasurementBill(bill)}
                                     disabled={savingWorkTracking}
                                     className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                                   >
@@ -3318,7 +3300,7 @@ function BillingDashboard({ session, onLogout, onUpdateUser, onRefreshToken, onO
                 <p className="mt-0.5 text-xs opacity-65">Completed at: {new Date(measurementBill.work_completed_at).toLocaleString()}</p>
               )}
 
-              {!measurementBill.work_completed_by && (
+              {!measurementBill.work_completed_by && !adminBlockedByOwnerAssignment && (
                 <div className="mt-3 space-y-3 border-t border-gray-200/60 pt-3">
                   {/* Optional: Mark In Progress */}
                   <div className="flex flex-wrap items-end gap-2">
@@ -3326,7 +3308,7 @@ function BillingDashboard({ session, onLogout, onUpdateUser, onRefreshToken, onO
                       <label className="flex-1 text-xs font-semibold">
                         Assign / Start Work
                         <select value={workStartEmployee} onChange={(e) => setWorkStartEmployee(e.target.value)} className="ref-input mt-1 py-1.5 text-xs">
-                          <option value="">Select staff (optional)</option>
+                          <option value="">Select staff to assign</option>
                           {employeeUsers.map((w) => <option key={w.user_id} value={w.user_id}>{w.name}</option>)}
                         </select>
                       </label>
@@ -3334,32 +3316,27 @@ function BillingDashboard({ session, onLogout, onUpdateUser, onRefreshToken, onO
                     <button
                       type="button"
                       onClick={() => updateWorkStatusInProgress(measurementBill, workStartEmployee)}
-                      disabled={savingWorkTracking}
+                      disabled={savingWorkTracking || (isAdmin && !workStartEmployee)}
                       className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
                     >
-                      🧵 কাজ শুরু করুন (In Progress)
+                      🧵 Assign & Start Work
                     </button>
                   </div>
 
-                  {/* Mark Complete -> Opens WhatsApp Popup */}
                   <div className="space-y-2 border-t border-gray-200/60 pt-3">
-                    {isAdmin && (
-                      <label className="block text-xs font-semibold">
-                        Who completed this job?
-                        <select value={workCompleteEmployee} onChange={(e) => setWorkCompleteEmployee(e.target.value)} className="ref-input mt-1 py-1.5 text-xs">
-                          <option value="">Select employee or admin</option>
-                          {employeeUsers.map((w) => <option key={w.user_id} value={w.user_id}>{w.name} ({w.role})</option>)}
-                        </select>
-                      </label>
+                    <p className="text-xs opacity-75">
+                      Assigned to: <strong>{measurementBill.assigned_to_name || 'Not assigned yet'}</strong>
+                    </p>
+                    {canCompleteMeasurementWork && (
+                      <button
+                        type="button"
+                        onClick={() => markWorkComplete(measurementBill)}
+                        disabled={savingWorkTracking}
+                        className="w-full rounded-xl bg-emerald-600 py-2 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        {savingWorkTracking ? 'Saving…' : '✓ Mark Complete'}
+                      </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => markWorkComplete(measurementBill, workCompleteEmployee)}
-                      disabled={savingWorkTracking || (isAdmin && !workCompleteEmployee)}
-                      className="w-full rounded-xl bg-emerald-600 py-2 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
-                    >
-                      {savingWorkTracking ? 'Saving…' : '✓ Mark Complete'}
-                    </button>
                   </div>
                 </div>
               )}
@@ -3383,7 +3360,7 @@ function BillingDashboard({ session, onLogout, onUpdateUser, onRefreshToken, onO
                       <button
                         type="button"
                         onClick={() => { setWorkEditEmployee(measurementBill.work_completed_by); setWorkEditMode(true); }}
-                        disabled={savingWorkTracking || (!isAdmin && Boolean(measurementBill.work_change_requested_to))}
+                        disabled={savingWorkTracking || adminBlockedByOwnerAssignment || (!isAdmin && measurementBill.work_completed_by !== user.user_id) || (!isAdmin && Boolean(measurementBill.work_change_requested_to))}
                         className="rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-40"
                       >
                         ✎ Edit Assigned Employee
@@ -3396,7 +3373,7 @@ function BillingDashboard({ session, onLogout, onUpdateUser, onRefreshToken, onO
                       </select>
                       <div className="flex gap-2">
                         <button type="button" onClick={submitWorkChange} disabled={savingWorkTracking || !workEditEmployee || workEditEmployee === measurementBill.work_completed_by} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40">
-                          {isAdmin ? 'Save Changes' : 'Request Approval'}
+                          {isAdmin ? 'Save Changes' : employeeUsers.find((w) => w.user_id === workEditEmployee)?.role === 'owner' ? 'Assign to Owner' : 'Request Approval'}
                         </button>
                         <button type="button" onClick={() => setWorkEditMode(false)} className="rounded-lg border px-3 py-1.5 text-xs font-semibold">Cancel</button>
                       </div>
@@ -3443,29 +3420,7 @@ function BillingDashboard({ session, onLogout, onUpdateUser, onRefreshToken, onO
 
             <div className={`mb-4 rounded-xl border p-3 ${isDark ? 'border-gray-700 bg-gray-900/40' : 'border-gray-200 bg-gray-50'}`}>
               <label className="mb-1 block text-[11px] font-semibold opacity-75">Shop UPI ID (QR / UPI App link-er jonno)</label>
-              <input
-                type="text"
-                value={payUpiOverride}
-                onChange={(e) => setPayUpiOverride(e.target.value)}
-                placeholder="যেমন: shopname@okaxis বা Render env UPI_ID"
-                className="ref-input py-1.5 text-xs"
-              />
-              {payUpiOverride.trim() && Number(payAmountInput) > 0 && (
-                <div className="mt-3 flex flex-col items-center gap-2">
-                  <UpiQrBox
-                    upiId={payUpiOverride.trim()}
-                    merchantName="Kalyani Embroidery"
-                    amount={Number(payAmountInput)}
-                    note={`Bill #${paymentBill.billNo}`}
-                  />
-                  <a
-                    href={`upi://pay?pa=${encodeURIComponent(payUpiOverride.trim())}&pn=${encodeURIComponent('Kalyani Embroidery')}&am=${encodeURIComponent(Number(payAmountInput).toFixed(2))}&tn=${encodeURIComponent(`Bill #${paymentBill.billNo}`)}&cu=INR`}
-                    className="inline-flex w-full items-center justify-center rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700"
-                  >
-                    📲 Open UPI App (₹{Number(payAmountInput)})
-                  </a>
-                </div>
-              )}
+              <input type="text" disabled value="" className="ref-input py-1.5 text-xs opacity-60" />
             </div>
 
             <form onSubmit={handleRecordPayment} className="space-y-3">
@@ -3493,14 +3448,7 @@ function BillingDashboard({ session, onLogout, onUpdateUser, onRefreshToken, onO
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold">UTR / Note (Optional)</label>
-                <input
-                  type="text"
-                  maxLength={80}
-                  value={payRefInput}
-                  onChange={(e) => setPayRefInput(e.target.value)}
-                  placeholder="যেমন: UTR / payment note"
-                  className="ref-input py-1.5 text-xs"
-                />
+                <input type="text" disabled value="" className="ref-input py-1.5 text-xs opacity-60" />
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setPaymentBill(null)} className="rounded-lg px-4 py-2 text-xs font-semibold">Cancel</button>

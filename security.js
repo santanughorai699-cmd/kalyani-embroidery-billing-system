@@ -30,6 +30,10 @@ function isAdminOrOwner(role) {
   return role === 'admin' || role === 'owner';
 }
 
+function requiresWorkChangeApproval(requesterRole, targetRole) {
+  return !isAdminOrOwner(requesterRole) && targetRole !== 'owner';
+}
+
 function canEditAllBusinessData(role) {
   return isAdminOrOwner(role);
 }
@@ -255,6 +259,7 @@ module.exports = {
   isValidBusinessRole,
   isOwnerRole,
   isAdminOrOwner,
+  requiresWorkChangeApproval,
   canEditAllBusinessData,
   verifyPassword,
   isHashedPassword,

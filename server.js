@@ -1,11 +1,5 @@
 'use strict';
 
-/*
- * Kalyani Embroidery - Bill Management API
- *
- * Secrets are read only from environment variables. Nothing secret is ever
- * sent to the browser. See .env.example for the full list.
- */
 
 const path = require('path');
 const crypto = require('crypto');
@@ -25,7 +19,7 @@ function requiredSecret(name, minLength) {
   return value;
 }
 
-// Used for HMAC of email OTPs and internal signing. Keep it stable.
+
 const APP_SECRET = requiredSecret('APP_SECRET', 32);
 
 const MINUTE = 60 * 1000;
@@ -612,7 +606,7 @@ const authRequired = ah(async (req, res, next) => {
 });
 
 function adminOnly(req, res, next) {
-  if (!req.user || req.user.role !== 'admin') {
+  if (!req.user || !sec.isAdminOrOwner(req.user.role)) {
     return res.status(403).json({ detail: 'Admin access required.' });
   }
   next();
@@ -1097,9 +1091,17 @@ app.post('/api/bills/:id/work-complete', authRequired, ah(async (req, res) => {
     return res.status(409).json({ detail: 'This job is already marked as completed.' });
   }
 
-  const requestedId = req.user.role === 'admin' && req.body.workerId ? String(req.body.workerId) : req.user.user_id;
-  const worker = await dbGet('SELECT user_id, name FROM users WHERE user_id = ?', [requestedId]);
-  if (!worker) return res.status(404).json({ detail: 'Employee not found' });
+  if (!bill.assigned_to) {
+    return res.status(409).json({ detail: 'Assign this job before marking it as complete.' });
+  }
+  const worker = await dbGet('SELECT user_id, name, role FROM users WHERE user_id = ?', [bill.assigned_to]);
+  if (!worker) return res.status(404).json({ detail: 'Assigned employee not found' });
+  if (req.user.role === 'admin' && worker.role === 'owner') {
+    return res.status(403).json({ detail: 'Only the owner can update a job assigned to the owner.' });
+  }
+  if (!sec.isAdminOrOwner(req.user.role) && req.user.user_id !== worker.user_id) {
+    return res.status(403).json({ detail: 'Only the assigned employee can complete this job.' });
+  }
 
   const completedAt = new Date().toISOString();
   const update = await dbRun(
@@ -1138,11 +1140,26 @@ app.put('/api/bills/:id/work-status', authRequired, ah(async (req, res) => {
   if (bill.work_completed_by) {
     return res.status(409).json({ detail: 'This job is already completed.' });
   }
+  const existingAssignee = bill.assigned_to
+    ? await dbGet('SELECT role FROM users WHERE user_id = ?', [bill.assigned_to])
+    : undefined;
+  if (req.user.role === 'admin' && existingAssignee?.role === 'owner') {
+    return res.status(403).json({ detail: 'Only the owner can update a job assigned to the owner.' });
+  }
+  if (!sec.isAdminOrOwner(req.user.role) && bill.assigned_to && bill.assigned_to !== req.user.user_id) {
+    return res.status(403).json({ detail: 'Only the assigned employee or an admin can update this job.' });
+  }
 
   const nextStatus = req.body.status === 'in_progress' ? 'in_progress' : 'received';
   let assignedId = '';
   let assignedName = '';
   const requestedWorker = String(req.body.workerId ?? '').trim();
+  if (requestedWorker && !sec.isAdminOrOwner(req.user.role) && requestedWorker !== req.user.user_id) {
+    return res.status(403).json({ detail: 'You can only assign work to yourself.' });
+  }
+  if (nextStatus === 'in_progress' && sec.isAdminOrOwner(req.user.role) && !requestedWorker) {
+    return res.status(400).json({ detail: 'Select a staff member before starting the job.' });
+  }
   if (requestedWorker) {
     const worker = await dbGet('SELECT user_id, name FROM users WHERE user_id = ?', [requestedWorker]);
     if (!worker) return res.status(404).json({ detail: 'Employee not found' });
@@ -1249,15 +1266,21 @@ app.post('/api/bills/:id/record-payment', authRequired, ah(async (req, res) => {
 app.put('/api/bills/:id/work-complete', authRequired, adminOnly, ah(async (req, res) => {
   const bill = await dbGet('SELECT * FROM bills WHERE id = ?', [req.params.id]);
   if (!bill) return res.status(404).json({ detail: 'Bill not found' });
+  const currentAssignee = bill.work_completed_by
+    ? await dbGet('SELECT role FROM users WHERE user_id = ?', [bill.work_completed_by])
+    : undefined;
+  if (req.user.role === 'admin' && currentAssignee?.role === 'owner') {
+    return res.status(403).json({ detail: 'Only the owner can update a job assigned to the owner.' });
+  }
   const worker = await dbGet('SELECT user_id, name FROM users WHERE user_id = ?', [String(req.body.workerId ?? '')]);
   if (!worker) return res.status(404).json({ detail: 'Employee not found' });
 
   await dbRun(
-    `UPDATE bills SET work_completed_by = ?, work_completed_by_name = ?,
+    `UPDATE bills SET assigned_to = ?, assigned_to_name = ?, work_completed_by = ?, work_completed_by_name = ?,
      work_change_requested_by = '', work_change_requested_by_name = '',
      work_change_requested_to = '', work_change_requested_to_name = '', work_change_requested_at = ''
      WHERE id = ?`,
-    [worker.user_id, worker.name, bill.id]
+    [worker.user_id, worker.name, worker.user_id, worker.name, bill.id]
   );
   await logActivity({
     event_type: 'work_assigned',
@@ -1286,10 +1309,43 @@ app.post('/api/bills/:id/work-change-request', authRequired, ah(async (req, res)
   if (bill.work_change_requested_to) {
     return res.status(409).json({ detail: 'An employee change request is already pending for this bill.' });
   }
-  const target = await dbGet('SELECT user_id, name FROM users WHERE user_id = ?', [String(req.body.workerId ?? '')]);
+  if (bill.work_completed_by !== req.user.user_id) {
+    return res.status(403).json({ detail: 'Only the assigned employee can request a job transfer.' });
+  }
+  const target = await dbGet('SELECT user_id, name, role FROM users WHERE user_id = ?', [String(req.body.workerId ?? '')]);
   if (!target) return res.status(404).json({ detail: 'Employee not found' });
   if (target.user_id === bill.work_completed_by) {
     return res.status(400).json({ detail: 'This employee is already assigned to this job.' });
+  }
+
+  if (!sec.requiresWorkChangeApproval(req.user.role, target.role)) {
+    await dbRun(
+      `UPDATE bills SET assigned_to = ?, assigned_to_name = ?, work_completed_by = ?, work_completed_by_name = ?,
+       work_change_requested_by = '', work_change_requested_by_name = '',
+       work_change_requested_to = '', work_change_requested_to_name = '', work_change_requested_at = ''
+       WHERE id = ?`,
+      [target.user_id, target.name, target.user_id, target.name, bill.id]
+    );
+    await logActivity({
+      event_type: 'work_assigned',
+      actor_id: req.user.user_id,
+      actor_name: req.user.name,
+      bill_id: bill.id,
+      bill_no: bill.billNo,
+      customer_name: bill.name,
+      previous_worker_name: bill.work_completed_by_name,
+      target_worker_name: target.name,
+    });
+    return res.json({
+      assigned_to: target.user_id,
+      assigned_to_name: target.name,
+      work_completed_by: target.user_id,
+      work_completed_by_name: target.name,
+      work_change_requested_by: '',
+      work_change_requested_by_name: '',
+      work_change_requested_to: '',
+      work_change_requested_to_name: '',
+    });
   }
 
   const requestedAt = new Date().toISOString();
@@ -1329,11 +1385,7 @@ app.get('/api/work-change-requests', authRequired, ah(async (req, res) => {
      work_change_requested_to, work_change_requested_to_name AS target_name
      FROM bills WHERE work_change_requested_to != ''`
   );
-  const visible = rows.filter(
-    (r) =>
-      r.work_change_requested_by !== req.user.user_id &&
-      (req.user.role === 'admin' || r.work_completed_by === req.user.user_id)
-  );
+  const visible = rows.filter((r) => r.work_change_requested_to === req.user.user_id);
   res.json(visible);
 }));
 
@@ -1343,13 +1395,8 @@ app.post('/api/bills/:id/work-change-response', authRequired, ah(async (req, res
     return res.status(404).json({ detail: 'No pending change request' });
   }
 
-  const isAdmin = req.user.role === 'admin';
-  // Only the current employee or an admin may answer. The requester may not approve their own request.
-  if (!isAdmin && bill.work_completed_by !== req.user.user_id) {
-    return res.status(403).json({ detail: 'Only the current employee or an admin can respond to this request' });
-  }
-  if (!isAdmin && bill.work_change_requested_by === req.user.user_id) {
-    return res.status(403).json({ detail: 'You cannot approve your own request' });
+  if (bill.work_change_requested_to !== req.user.user_id) {
+    return res.status(403).json({ detail: 'Only the employee receiving this job can respond to the request.' });
   }
 
   const accept = Boolean(req.body.accept);
@@ -1357,11 +1404,11 @@ app.post('/api/bills/:id/work-change-response', authRequired, ah(async (req, res
   const newWorkerName = accept ? bill.work_change_requested_to_name : bill.work_completed_by_name;
 
   await dbRun(
-    `UPDATE bills SET work_completed_by = ?, work_completed_by_name = ?,
+    `UPDATE bills SET assigned_to = ?, assigned_to_name = ?, work_completed_by = ?, work_completed_by_name = ?,
      work_change_requested_by = '', work_change_requested_by_name = '',
      work_change_requested_to = '', work_change_requested_to_name = '', work_change_requested_at = ''
      WHERE id = ?`,
-    [newWorkerId, newWorkerName, bill.id]
+    [newWorkerId, newWorkerName, newWorkerId, newWorkerName, bill.id]
   );
   await logActivity({
     event_type: accept ? 'work_change_accepted' : 'work_change_rejected',
@@ -1374,6 +1421,8 @@ app.post('/api/bills/:id/work-change-response', authRequired, ah(async (req, res
     target_worker_name: bill.work_change_requested_to_name,
   });
   res.json({
+    assigned_to: newWorkerId,
+    assigned_to_name: newWorkerName,
     work_completed_by: newWorkerId,
     work_completed_by_name: newWorkerName,
     work_change_requested_to: '',
